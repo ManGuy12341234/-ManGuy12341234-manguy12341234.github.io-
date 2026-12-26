@@ -187,7 +187,7 @@ $('testBtn').onclick = async () => {
   catch (e) { out.textContent = e.name === 'Error' ? e.message : 'Could not reach Google. Check your connection or ad blocker.'; }
 };
 // Unlock sound on the first tap, so automatic read-aloud is allowed later
-document.addEventListener('pointerdown', unlockAudio, { once: true });
+document.addEventListener('click', unlockAudio, true);
 $('startBtn').onclick = startCamera;
 $('scanBtn').onclick = () => {
   if (!shot.hidden) return stream ? (showLive(), say('Ready.')) : startCamera();

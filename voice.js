@@ -1,85 +1,121 @@
-// Reads entries aloud: Gemini's AI voice, or the phone's own voice if that fails
-let audioCtx = null, source = null, speechRun = 0;
+// Reads entries aloud: Gemini's AI voice, or the phone's own voice if that fails.
+// Sound is played through a normal media player, which phones treat like music or video.
+const player = new Audio();
+let speechRun = 0, unlocked = false, ready = null; // ready = last voice made, so replays are instant
+let offline = null;
 
-// Phones only allow sound after a tap, so this is called from button presses
+const speakButton = () => document.getElementById('speakBtn');
+
+// Phones only allow sound after a tap, so this is called from taps
 function unlockAudio() {
-  audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
-  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (unlocked) return;
+  unlocked = true;
+  player.src = URL.createObjectURL(toWav(new Float32Array(800), 8000));
+  player.play().catch(() => { unlocked = false; });
+  if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 }
 function stopSpeaking() {
   speechRun++;
-  try { source?.stop(); } catch {}
-  source = null;
+  player.onended = null;
+  player.pause();
   window.speechSynthesis?.cancel();
-  document.getElementById('speakBtn').textContent = 'Speak';
+  speakButton().textContent = 'Speak';
 }
-// Makes the voice sound like it comes from a small old handheld speaker
-function retroSpeaker(input) {
-  const low = audioCtx.createBiquadFilter(), high = audioCtx.createBiquadFilter();
-  high.type = 'highpass'; high.frequency.value = 350;
-  low.type = 'lowpass'; low.frequency.value = 3800;
-  const crunch = audioCtx.createWaveShaper();
-  crunch.curve = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh((i / 511.5 - 1) * 2.5));
-  const echo = audioCtx.createDelay(), mix = audioCtx.createGain();
-  echo.delayTime.value = 0.012; mix.gain.value = 0.45;
-  input.connect(high).connect(low).connect(crunch);
-  crunch.connect(audioCtx.destination);
-  crunch.connect(echo).connect(mix).connect(audioCtx.destination);
+
+function toWav(samples, rate) {
+  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, 'data'); view.setUint32(40, samples.length * 2, true);
+  samples.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  return new Blob([view], { type: 'audio/wav' });
 }
-function beep() {
+
+// Adds a two-tone beep and a small old speaker sound to the voice
+async function retro(bytes) {
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  offline ??= new Offline(1, 1, 24000);
+  let buffer;
+  if (String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF') buffer = await offline.decodeAudioData(bytes.buffer.slice(0));
+  else { // headerless 16-bit audio
+    const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    buffer = offline.createBuffer(1, pcm.length, 24000);
+    buffer.getChannelData(0).set(Float32Array.from(pcm, v => v / 32768));
+  }
+  const rate = 24000, ctx = new Offline(1, Math.ceil((buffer.duration + 0.5) * rate), rate);
+  const voice = ctx.createBufferSource(); voice.buffer = buffer;
+  const high = ctx.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 300;
+  const low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 4200;
+  const echo = ctx.createDelay(), mix = ctx.createGain();
+  echo.delayTime.value = 0.012; mix.gain.value = 0.35;
+  voice.connect(high).connect(low).connect(ctx.destination);
+  low.connect(echo).connect(mix).connect(ctx.destination);
   [880, 1320].forEach((frequency, i) => {
-    const tone = audioCtx.createOscillator(), volume = audioCtx.createGain(), at = audioCtx.currentTime + i * 0.11;
-    tone.type = 'square'; tone.frequency.value = frequency; volume.gain.value = 0.06;
-    tone.connect(volume).connect(audioCtx.destination);
-    tone.start(at); tone.stop(at + 0.09);
+    const tone = ctx.createOscillator(), volume = ctx.createGain();
+    tone.type = 'square'; tone.frequency.value = frequency; volume.gain.value = 0.08;
+    tone.connect(volume).connect(ctx.destination);
+    tone.start(i * 0.11); tone.stop(i * 0.11 + 0.09);
   });
+  voice.start(0.3);
+  const out = await ctx.startRendering();
+  return toWav(out.getChannelData(0), rate);
 }
+
+async function fetchVoice(text, key) {
+  const ask = part => callGemini('gemini-3.8-flash-lite-tts', key, {
+    contents: [{ role: 'user', parts: [part] }],
+    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Charon' } } }
+  });
+  const style = 'flat, monotone synthetic computer narrator: clipped, even, precise, no emotion';
+  const res = await ask({ text, speech_metadata: { style } })
+    .catch(e => { if (e.status !== 400) throw e; return ask({ text }); });
+  const b64 = res.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData.data;
+  if (!b64) throw new Error('Gemini sent no audio.');
+  return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+}
+
 function narration(d) {
   const sure = d.confidence === 'high' ? '' : 'This identification is not certain. ';
   const traits = (d.traits || []).map(t => `${t.name}. ${t.detail}`).join(' ');
   return `${d.commonName}. Scientific name, ${d.scientificName}. ${sure}${(d.types || []).join(' and ')} type. ${traits} ${d.safety || ''}`;
 }
-function deviceSpeak(text, run) {
+function deviceSpeak(text, run, onNote) {
   if (!window.speechSynthesis) return false;
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-US';
-  u.pitch = 0.6;
-  u.rate = 0.95;
+  u.lang = 'en-US'; u.pitch = 0.6; u.rate = 0.95;
   u.onend = () => { if (run === speechRun) stopSpeaking(); };
+  u.onerror = e => { if (run === speechRun) { stopSpeaking(); onNote(`Phone voice failed (${e.error}). Tap Speak again.`); } };
   speechSynthesis.speak(u);
   return true;
 }
 async function speak(data, key, mode, onNote) {
   stopSpeaking();
   const run = speechRun, text = narration(data);
-  document.getElementById('speakBtn').textContent = 'Stop';
+  let note = '';
+  speakButton().textContent = 'Stop';
   if (mode === 'ai' && key) {
     try {
-      unlockAudio();
-      const ask = part => callGemini('gemini-3.8-flash-lite-tts', key, {
-        contents: [{ role: 'user', parts: [part] }],
-        generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Charon' } } }
-      });
-      const style = 'flat, monotone synthetic computer narrator: clipped, even, precise, no emotion';
-      // If the style setting is refused, still use the AI voice without it
-      const res = await ask({ text, speech_metadata: { style } })
-        .catch(e => { if (e.status !== 400) throw e; return ask({ text }); });
-      const b64 = res.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData.data;
-      if (!b64) throw new Error('No audio returned.');
-      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-      const buffer = await audioCtx.decodeAudioData(bytes.buffer);
+      if (ready?.text !== text) {
+        onNote('Getting the AI voice...');
+        const url = URL.createObjectURL(await retro(await fetchVoice(text, key)));
+        if (ready) URL.revokeObjectURL(ready.url);
+        ready = { text, url };
+      }
       if (run !== speechRun) return;
-      source = audioCtx.createBufferSource();
-      source.buffer = buffer;
-      retroSpeaker(source);
-      source.onended = () => { if (run === speechRun) stopSpeaking(); };
-      beep();
-      source.start(audioCtx.currentTime + 0.3);
+      player.src = ready.url;
+      player.onended = () => { if (run === speechRun) stopSpeaking(); };
+      await player.play();
+      onNote('Playing. No sound? Turn up your media volume.');
       return;
     } catch (e) {
       if (run !== speechRun) return;
-      onNote(`AI voice failed, using phone voice. ${e.message}`);
+      if (e.name === 'NotAllowedError') { stopSpeaking(); onNote('Your phone blocked autoplay. Tap Speak.'); return; }
+      note = `AI voice failed: ${e.message} `;
+      onNote(note);
     }
   }
-  if (!deviceSpeak(text, run)) { stopSpeaking(); onNote('This browser has no voice available.'); }
+  if (!deviceSpeak(text, run, onNote)) { stopSpeaking(); onNote(note + 'No phone voice available.'); }
+  else if (!note) onNote('Using the phone voice.');
 }
