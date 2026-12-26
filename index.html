@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
 <div class="device">
@@ -53,7 +53,7 @@
 <dialog id="settings">
   <form method="dialog">
     <h2>Settings</h2>
-    <p>Version 7</p>
+    <p>Version 8</p>
     <label>Gemini API key
       <input id="keyInput" type="password" autocomplete="off" spellcheck="false">
     </label>
@@ -67,17 +67,18 @@
     <output id="testOut"></output>
     <label>Voice
       <select id="voiceInput">
-        <option value="ai">AI voice (Gemini, uses your quota)</option>
-        <option value="device">Phone voice (free)</option>
+        <option value="narrator">Male narrator (free, no limit)</option>
+        <option value="device">Phone voice</option>
       </select>
     </label>
-    <label>AI voice (male)
+    <label>Narrator
       <select id="speakerInput">
-        <option value="Puck">Puck</option>
-        <option value="Fenrir">Fenrir</option>
-        <option value="Orus">Orus</option>
-        <option value="Iapetus">Iapetus</option>
-        <option value="Charon">Charon</option>
+        <option value="am_michael">Michael</option>
+        <option value="am_fenrir">Fenrir</option>
+        <option value="am_puck">Puck</option>
+        <option value="am_echo">Echo</option>
+        <option value="am_onyx">Onyx (deeper)</option>
+        <option value="bm_george">George (British)</option>
       </select>
     </label>
     <label>Computer effect (far left is off)
@@ -98,8 +99,8 @@
   </form>
 </dialog>
 
-<script src="gemini.js?v=7"></script>
-<script src="voice.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="gemini.js?v=8"></script>
+<script src="voice.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

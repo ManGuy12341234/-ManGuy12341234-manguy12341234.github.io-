@@ -1,5 +1,5 @@
-const CACHE = 'critterscope-v6';
-const FILES = ['./', 'index.html', 'styles.css?v=6', 'app.js?v=6', 'gemini.js?v=6', 'voice.js?v=6', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'critterscope-v8';
+const FILES = ['./', 'index.html', 'styles.css?v=8', 'app.js?v=8', 'gemini.js?v=8', 'voice.js?v=8', 'tts-worker.js?v=8', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('critterscope-') && k !== CACHE).map(k => caches.delete(k)))));

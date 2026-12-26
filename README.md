@@ -29,11 +29,15 @@ That means it goes in a repository named `YOURNAME.github.io`, along with an emp
 - **SCAN** takes a photo. **Auto** scans by itself when you hold the camera steady, pauses after a match
   or 10 tries, and uses your API quota.
 - Species results can be wrong. Never rely on them to decide whether an animal is safe to touch.
-- When you change files, bump `critterscope-v7` in `sw.js`.
+- When you change files, bump `critterscope-v8` in `sw.js`.
 
 ## Voice
-**Speak** reads the current entry. Settings lets you pick the Gemini AI voice or the free phone voice.
-The app falls back to the phone voice if the AI voice fails.
+The default voice is Kokoro, a free male narrator that runs on your phone, so it uses no Gemini quota.
+The first use downloads about 90 MB (use Wi-Fi). Making the speech can take a while on older phones.
+
+## Usage limit
+Gemini limits are counted per Google Cloud project, so a new key in the same project does not reset them.
+Daily limits reset at midnight Pacific time. Keep Auto off to save requests.
 
 ## Key not working?
 Tap **Settings > Test key** to see Google's exact error. Create a fresh key in AI Studio if yours is old.

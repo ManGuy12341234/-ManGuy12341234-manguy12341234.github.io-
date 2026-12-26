@@ -173,11 +173,23 @@ async function setAuto(on) {
   timer = setInterval(tick, 700);
 }
 
-const readAloud = () => speak(current, store.get('key', ''), store.get('voice', 'ai'), say);
+const readAloud = () => speak(current, store.get('mode', 'narrator'), say);
 $('speakBtn').onclick = () => {
   if ($('speakBtn').textContent === 'Stop') return stopSpeaking();
   if (!current) return say('Scan an animal first.');
   unlockAudio(); showTab('card'); readAloud();
+};
+function saveVoice() {
+  store.set('mode', $('voiceInput').value);
+  store.set('narrator', $('speakerInput').value);
+  store.set('device', Number($('effectInput').value));
+  store.set('raise', Number($('pitchInput').value));
+}
+$('previewBtn').onclick = () => {
+  saveVoice(); unlockAudio();
+  const out = $('testOut');
+  speak('Red Fox. Beast type. This clever hunter can hear prey hidden under the snow.',
+    $('voiceInput').value, note => { out.textContent = note; say(note); });
 };
 $('testBtn').onclick = async () => {
   const out = $('testOut'), key = cleanKey($('keyInput').value);
@@ -210,16 +222,18 @@ $('tabLog').onclick = () => showTab('log');
 $('settingsBtn').onclick = () => {
   $('keyInput').value = store.get('key', '');
   $('modelInput').value = store.get('model', 'gemini-3.8-flash');
-  $('voiceInput').value = store.get('voice', 'ai');
+  $('voiceInput').value = store.get('mode', 'narrator');
   $('autoSpeak').checked = store.get('autoSpeak', true);
-  $('pitchInput').value = store.get('boost', 1);
+  $('pitchInput').value = store.get('raise', 1);
+  $('speakerInput').value = store.get('narrator', 'am_michael');
+  $('effectInput').value = store.get('device', 0.2);
   $('testOut').textContent = '';
   $('settings').returnValue = '';
   $('settings').showModal();
 };
 $('settings').addEventListener('close', () => {
   const action = $('settings').returnValue;
-  if (action === 'save') { store.set('key', cleanKey($('keyInput').value)); store.set('model', $('modelInput').value); store.set('voice', $('voiceInput').value); store.set('autoSpeak', $('autoSpeak').checked); store.set('boost', Number($('pitchInput').value)); say('Settings saved.'); }
+  if (action === 'save') { store.set('key', cleanKey($('keyInput').value)); store.set('model', $('modelInput').value); store.set('mode', $('voiceInput').value); store.set('autoSpeak', $('autoSpeak').checked); saveVoice(); say('Settings saved.'); }
   if (action === 'forget') { try { localStorage.removeItem('key'); } catch {} $('keyInput').value = ''; say('Key removed.'); }
 });
 $('demoBtn').onclick = () => showCard({

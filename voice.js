@@ -1,4 +1,4 @@
-// Reads entries aloud: Gemini's AI voice, or the phone's own voice if that fails.
+// Reads entries aloud with a free male voice that runs on the phone (no quota, no key).
 // Sound is played through a normal media player, which phones treat like music or video.
 const player = new Audio();
 let speechRun = 0, unlocked = false, ready = null; // ready = last voice made, so replays are instant
@@ -33,26 +33,27 @@ function toWav(samples, rate) {
   return new Blob([view], { type: 'audio/wav' });
 }
 
-// 1 = the voice exactly as made; higher values raise it (and speed it up a little)
-const pitchBoost = () => Number(store.get('boost', 1));
+const pitchBoost = () => Number(store.get('raise', 1)); // 1 = normal
+const voiceName = () => store.get('narrator', 'am_michael');
+const effect = () => Number(store.get('device', 0.2)); // 0 = no metallic edge
 
 // Adds a two-tone beep and a small old speaker sound to the voice
-async function retro(bytes) {
+async function retro(samples, sourceRate) {
   const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   offline ??= new Offline(1, 1, 24000);
-  let buffer;
-  if (String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF') buffer = await offline.decodeAudioData(bytes.buffer.slice(0));
-  else { // headerless 16-bit audio
-    const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
-    buffer = offline.createBuffer(1, pcm.length, 24000);
-    buffer.getChannelData(0).set(Float32Array.from(pcm, v => v / 32768));
-  }
+  const buffer = offline.createBuffer(1, samples.length, sourceRate);
+  buffer.getChannelData(0).set(samples);
   const speed = pitchBoost();
   const rate = 24000, ctx = new Offline(1, Math.ceil((buffer.duration / speed + 0.5) * rate), rate);
   const voice = ctx.createBufferSource(); voice.buffer = buffer; voice.playbackRate.value = speed;
-  const high = ctx.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 180;
-  const low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 7000;
-  voice.connect(high).connect(low).connect(ctx.destination);
+  const high = ctx.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 350;
+  const low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 5200;
+  const nose = ctx.createBiquadFilter(); nose.type = 'peaking'; nose.frequency.value = 1500; nose.gain.value = 4;
+  voice.connect(high).connect(nose).connect(low).connect(ctx.destination);
+  // A very short repeat gives the metallic "computer" edge
+  const comb = ctx.createDelay(), amount = ctx.createGain();
+  comb.delayTime.value = 0.006; amount.gain.value = effect();
+  low.connect(comb).connect(amount).connect(ctx.destination);
   [880, 1320].forEach((frequency, i) => {
     const tone = ctx.createOscillator(), volume = ctx.createGain();
     tone.type = 'square'; tone.frequency.value = frequency; volume.gain.value = 0.08;
@@ -64,23 +65,38 @@ async function retro(bytes) {
   return toWav(out.getChannelData(0), rate);
 }
 
-async function fetchVoice(text, key) {
-  const ask = part => callGemini('gemini-3.8-flash-lite-tts', key, {
-    contents: [{ role: 'user', parts: [part] }],
-    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Leda' } } }
+let worker = null, jobs = 0;
+const waiting = new Map();
+function generate(sentences, onNote) {
+  if (!worker) {
+    worker = new Worker('tts-worker.js?v=8', { type: 'module' });
+    worker.onmessage = ({ data }) => {
+      if (data.progress !== undefined) return waiting.forEach(j => j.note(`Downloading the voice, first time only: ${data.progress}%`));
+      const job = waiting.get(data.id);
+      if (!job) return;
+      if (data.part) return job.note(`Preparing voice: ${data.part} of ${data.of}`);
+      waiting.delete(data.id);
+      data.error ? job.reject(new Error(data.error)) : job.resolve(data);
+    };
+    worker.onerror = () => {
+      waiting.forEach(j => j.reject(new Error('Could not load the voice. Check your connection.')));
+      waiting.clear(); worker.terminate(); worker = null;
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++jobs;
+    waiting.set(id, { resolve, reject, note: onNote });
+    worker.postMessage({ id, sentences, voice: voiceName() });
   });
-  const style = 'high-pitched, bright synthetic computer narrator: even, precise, unhurried, speaking slowly and clearly';
-  const res = await ask({ text, speech_metadata: { style } })
-    .catch(e => { if (e.status !== 400) throw e; return ask({ text }); });
-  const b64 = res.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData.data;
-  if (!b64) throw new Error('Gemini sent no audio.');
-  return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 }
 
+// Short, separate statements, delivered one fact at a time
 function narration(d) {
-  const sure = d.confidence === 'high' ? '' : 'This identification is not certain. ';
-  const traits = (d.traits || []).map(t => `${t.name}. ${t.detail}`).join(' ');
-  return `${d.commonName}. Scientific name, ${d.scientificName}. ${sure}${(d.types || []).join(' and ')} type. ${traits} ${d.safety || ''}`;
+  const lines = [`${d.commonName}.`, `A ${(d.types || []).join(' and ')} type animal.`, `Scientific name: ${d.scientificName}.`];
+  if (d.confidence !== 'high') lines.push('This identification is not certain.');
+  (d.traits || []).forEach(t => lines.push(t.detail));
+  if (d.safety) lines.push(d.safety);
+  return lines;
 }
 function deviceSpeak(text, run, onNote) {
   if (!window.speechSynthesis) return false;
@@ -91,33 +107,34 @@ function deviceSpeak(text, run, onNote) {
   speechSynthesis.speak(u);
   return true;
 }
-async function speak(data, key, mode, onNote) {
+async function speak(data, mode, onNote) {
   stopSpeaking();
-  const run = speechRun, text = narration(data);
-  let note = '';
-  const id = `${pitchBoost()} ${text}`;
+  const run = speechRun, lines = typeof data === 'string' ? [data] : narration(data);
+  const text = lines.join(' ');
+  const id = `${voiceName()} ${pitchBoost()} ${effect()} ${text}`;
+  const note = message => { if (run === speechRun) onNote(message); };
   speakButton().textContent = 'Stop';
-  if (mode === 'ai' && key) {
-    try {
-      if (ready?.id !== id) {
-        onNote('Getting the AI voice...');
-        const url = URL.createObjectURL(await retro(await fetchVoice(text, key)));
-        if (ready) URL.revokeObjectURL(ready.url);
-        ready = { id, url };
-      }
-      if (run !== speechRun) return;
-      player.src = ready.url;
-      player.onended = () => { if (run === speechRun) stopSpeaking(); };
-      await player.play();
-      onNote('Playing. No sound? Turn up your media volume.');
-      return;
-    } catch (e) {
-      if (run !== speechRun) return;
-      if (e.name === 'NotAllowedError') { stopSpeaking(); onNote('Your phone blocked autoplay. Tap Speak.'); return; }
-      note = `AI voice failed: ${e.message} `;
-      onNote(note);
-    }
+  if (mode === 'device') {
+    if (deviceSpeak(text, run, onNote)) return onNote('Using the phone voice.');
+    stopSpeaking(); return onNote('No phone voice available.');
   }
-  if (!deviceSpeak(text, run, onNote)) { stopSpeaking(); onNote(note + 'No phone voice available.'); }
-  else if (!note) onNote('Using the phone voice.');
+  // No silent switch to the phone voice: if this fails, say why
+  try {
+    if (ready?.id !== id) {
+      note('Loading the voice...');
+      const { samples, rate } = await generate(lines, note);
+      const url = URL.createObjectURL(await retro(samples, rate));
+      if (ready) URL.revokeObjectURL(ready.url);
+      ready = { id, url };
+    }
+    if (run !== speechRun) return;
+    player.src = ready.url;
+    player.onended = () => { if (run === speechRun) stopSpeaking(); };
+    await player.play();
+    note('Speaking.');
+  } catch (e) {
+    if (run !== speechRun) return;
+    stopSpeaking();
+    onNote(e.name === 'NotAllowedError' ? 'Voice is ready. Tap Speak.' : `Voice failed: ${e.message}`);
+  }
 }
