@@ -33,30 +33,8 @@ function toWav(samples, rate) {
   return new Blob([view], { type: 'audio/wav' });
 }
 
-const targetPitch = () => Number(store.get('pitch', 300));
-
-// Finds the typical pitch of a voice recording, in Hz
-function medianPitch(data, rate) {
-  const size = Math.round(rate * 0.04), found = [];
-  for (let start = 0; start + size * 2 < data.length; start += size * 3) {
-    let energy = 0;
-    for (let i = 0; i < size; i++) energy += data[start + i] ** 2;
-    if (energy / size < 0.0004) continue;
-    const scores = [];
-    for (let lag = Math.floor(rate / 450); lag <= rate / 70; lag++) {
-      let sum = 0, other = 0;
-      for (let i = 0; i < size; i++) { sum += data[start + i] * data[start + i + lag]; other += data[start + i + lag] ** 2; }
-      scores.push([lag, sum / Math.sqrt(energy * other || 1)]);
-    }
-    const best = Math.max(...scores.map(s => s[1]));
-    if (best < 0.5) continue;
-    // Take the first strong repeat, so the pitch is not read an octave too low
-    let i = scores.findIndex(s => s[1] >= best * 0.9);
-    while (scores[i + 1] && scores[i + 1][1] > scores[i][1]) i++;
-    found.push(rate / scores[i][0]);
-  }
-  return found.sort((a, b) => a - b)[found.length >> 1] || 0;
-}
+// 1 = the voice exactly as made; higher values raise it (and speed it up a little)
+const pitchBoost = () => Number(store.get('boost', 1));
 
 // Adds a two-tone beep and a small old speaker sound to the voice
 async function retro(bytes) {
@@ -69,16 +47,12 @@ async function retro(bytes) {
     buffer = offline.createBuffer(1, pcm.length, 24000);
     buffer.getChannelData(0).set(Float32Array.from(pcm, v => v / 32768));
   }
-  const pitch = medianPitch(buffer.getChannelData(0), buffer.sampleRate);
-  const speed = pitch ? Math.max(1, Math.min(1.6, targetPitch() / pitch)) : 1.25;
+  const speed = pitchBoost();
   const rate = 24000, ctx = new Offline(1, Math.ceil((buffer.duration / speed + 0.5) * rate), rate);
   const voice = ctx.createBufferSource(); voice.buffer = buffer; voice.playbackRate.value = speed;
-  const high = ctx.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 400;
-  const low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 4000;
-  const echo = ctx.createDelay(), mix = ctx.createGain();
-  echo.delayTime.value = 0.012; mix.gain.value = 0.35;
+  const high = ctx.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 180;
+  const low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 7000;
   voice.connect(high).connect(low).connect(ctx.destination);
-  low.connect(echo).connect(mix).connect(ctx.destination);
   [880, 1320].forEach((frequency, i) => {
     const tone = ctx.createOscillator(), volume = ctx.createGain();
     tone.type = 'square'; tone.frequency.value = frequency; volume.gain.value = 0.08;
@@ -111,7 +85,7 @@ function narration(d) {
 function deviceSpeak(text, run, onNote) {
   if (!window.speechSynthesis) return false;
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-US'; u.pitch = Math.min(2, targetPitch() / 190); u.rate = 1;
+  u.lang = 'en-US'; u.pitch = Math.min(2, pitchBoost() + 0.3); u.rate = 1;
   u.onend = () => { if (run === speechRun) stopSpeaking(); };
   u.onerror = e => { if (run === speechRun) { stopSpeaking(); onNote(`Phone voice failed (${e.error}). Tap Speak again.`); } };
   speechSynthesis.speak(u);
@@ -121,7 +95,7 @@ async function speak(data, key, mode, onNote) {
   stopSpeaking();
   const run = speechRun, text = narration(data);
   let note = '';
-  const id = `${targetPitch()} ${text}`;
+  const id = `${pitchBoost()} ${text}`;
   speakButton().textContent = 'Stop';
   if (mode === 'ai' && key) {
     try {

@@ -29,7 +29,7 @@ That means it goes in a repository named `YOURNAME.github.io`, along with an emp
 - **SCAN** takes a photo. **Auto** scans by itself when you hold the camera steady, pauses after a match
   or 10 tries, and uses your API quota.
 - Species results can be wrong. Never rely on them to decide whether an animal is safe to touch.
-- When you change files, bump `critterscope-v5` in `sw.js`.
+- When you change files, bump `critterscope-v6` in `sw.js`.
 
 ## Voice
 **Speak** reads the current entry. Settings lets you pick the Gemini AI voice or the free phone voice.
