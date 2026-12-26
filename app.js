@@ -212,13 +212,14 @@ $('settingsBtn').onclick = () => {
   $('modelInput').value = store.get('model', 'gemini-3.8-flash');
   $('voiceInput').value = store.get('voice', 'ai');
   $('autoSpeak').checked = store.get('autoSpeak', true);
+  $('pitchInput').value = store.get('pitch', 300);
   $('testOut').textContent = '';
   $('settings').returnValue = '';
   $('settings').showModal();
 };
 $('settings').addEventListener('close', () => {
   const action = $('settings').returnValue;
-  if (action === 'save') { store.set('key', cleanKey($('keyInput').value)); store.set('model', $('modelInput').value); store.set('voice', $('voiceInput').value); store.set('autoSpeak', $('autoSpeak').checked); say('Settings saved.'); }
+  if (action === 'save') { store.set('key', cleanKey($('keyInput').value)); store.set('model', $('modelInput').value); store.set('voice', $('voiceInput').value); store.set('autoSpeak', $('autoSpeak').checked); store.set('pitch', Number($('pitchInput').value)); say('Settings saved.'); }
   if (action === 'forget') { try { localStorage.removeItem('key'); } catch {} $('keyInput').value = ''; say('Key removed.'); }
 });
 $('demoBtn').onclick = () => showCard({
